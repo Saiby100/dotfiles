@@ -6,12 +6,10 @@
 # on_exit handler (nvim/lua/core/keymaps.lua), which tears down the floating
 # window — so a final <Esc> closes the lazygit window inside Neovim.
 quitOnTopLevelReturn: true
-
 # When launched outside a git repo (e.g. <leader>gg from a non-repo buffer),
 # skip the "create a new repo?" prompt and open the most recent repo instead
 # (tracked in lazygit's state.yml).
 notARepository: skip
-
 gui:
   # Give the diff (main) panel the most room. Side panels shrink, and the
   # focused side panel expands on demand so file lists stay readable.
@@ -53,9 +51,9 @@ gui:
       - "#e06c75"
 git:
   # Use delta for syntax-highlighted, word-level diffs inside lazygit.
-  pagers:
+  diffRenderers:
     - colorArg: always
-      pager: delta --paging=never --line-numbers --hunk-header-style=omit
+      command: delta --paging=never --line-numbers --hunk-header-style=omit
   # More context around each hunk makes review (and splitting commits) easier.
   diffContextSize: 5
   parseEmoji: false
