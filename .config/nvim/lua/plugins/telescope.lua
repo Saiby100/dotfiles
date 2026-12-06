@@ -324,6 +324,40 @@ local function live_grep(default_text)
     :find()
 end
 
+-- <leader>w: buffers picker with unsaved buffers flagged by a bright ● in
+-- front of the row. Telescope's own marker is a "+" inside the dim indicator
+-- column, which is easy to miss. Wraps the stock entry maker and prefixes its
+-- display, shifting the highlight ranges by the prefix's byte length.
+local function buffers()
+  local make_entry = require("telescope.make_entry")
+  local max_bufnr = 0
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    max_bufnr = math.max(max_bufnr, b)
+  end
+  local opts = { bufnr_width = #tostring(max_bufnr) }
+  local base = make_entry.gen_from_buffer(opts)
+  opts.entry_maker = function(e)
+    local entry = base(e)
+    local modified = e.info.changed == 1
+    local display = entry.display
+    entry.display = function(ent)
+      local text, hls = display(ent)
+      local prefix = modified and "● " or "  "
+      local shifted = {}
+      for _, h in ipairs(hls or {}) do
+        shifted[#shifted + 1] = { { h[1][1] + #prefix, h[1][2] + #prefix }, h[2] }
+      end
+      if modified then
+        table.insert(shifted, 1, { { 0, #prefix }, "DiagnosticWarn" })
+      end
+      return prefix .. text, shifted
+    end
+    return entry
+  end
+  opts.initial_mode = "normal"
+  require("telescope.builtin").buffers(opts)
+end
+
 return {
   "nvim-telescope/telescope.nvim",
   branch = "0.1.x",
@@ -337,7 +371,7 @@ return {
     { "<C-p>",     find_files,                                       desc = "Find files" },
     -- <leader>f findInFiles
     { "<leader>f", live_grep,                                        desc = "Grep files" },
-    { "<leader>w", "<cmd>Telescope buffers initial_mode=normal<CR>", desc = "Buffers" },
+    { "<leader>w", buffers,                                          desc = "Buffers" },
   },
   config = function()
     local telescope = require("telescope")
@@ -366,6 +400,14 @@ return {
       end)
     end
 
+    -- Like actions.delete_buffer, but forced: closes the buffer even with
+    -- unsaved changes, discarding them. Acts on the multi-selection too.
+    local function force_delete_buffer(prompt_bufnr)
+      action_state.get_current_picker(prompt_bufnr):delete_selection(function(selection)
+        return pcall(vim.api.nvim_buf_delete, selection.bufnr, { force = true })
+      end)
+    end
+
     telescope.setup({
       defaults = {
         -- Drop the "> " prompt prefix. It's a read-only region of the Vim
@@ -391,6 +433,10 @@ return {
           n = {
             -- Open file without closing the picker.
             ["<C-o>"] = open_keep_open,
+            -- Space marks/unmarks the entry under the cursor without moving.
+            -- nowait: Space is the leader, so without it Neovim would pause to
+            -- see if a <leader>… mapping is being typed.
+            ["<Space>"] = { actions.toggle_selection, type = "action", opts = { nowait = true } },
           },
         },
         file_ignore_patterns = { "node_modules", "dist/", "%.git/" },
@@ -411,6 +457,8 @@ return {
           mappings = {
             n = {
               ["dd"] = actions.delete_buffer,
+              -- D: close and discard unsaved changes (dd refuses those).
+              ["D"] = force_delete_buffer,
               ["m"] = actions.toggle_selection + actions.move_selection_worse,
             },
             i = { ["<C-d>"] = actions.delete_buffer },
