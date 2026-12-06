@@ -87,9 +87,45 @@ map({ "n", "v" }, "<A-k>", "<C-y>", opts)
 map("n", "<A-S-k>", ":resize +2<CR>", opts)
 map("n", "<A-S-j>", ":resize -2<CR>", opts)
 
--- alt+shift+h/l : resize pane left/right (width)
-map("n", "<A-S-h>", ":vertical resize -5<CR>", opts)
-map("n", "<A-S-l>", ":vertical resize +5<CR>", opts)
+-- alt+shift+h/l : move a divider of the current window left/right, preferring
+-- the divider on that side (so the window grows) and falling back to the one
+-- on the opposite side (so it shrinks). Like tmux's resize-pane -L/-R.
+-- `:vertical resize ±N` can't do this: it changes width, and Vim decides
+-- which edge moves (the right edge, unless the window is rightmost), so the
+-- same key moved different dividers depending on which window had focus.
+local function set_width(win, width)
+	vim.api.nvim_win_set_width(win, math.max(1, width))
+end
+local function move_divider(dir, amount)
+	local current = vim.api.nvim_get_current_win()
+	local width = vim.api.nvim_win_get_width(current)
+	local left = vim.fn.win_getid(vim.fn.winnr("h"))
+	local right = vim.fn.win_getid(vim.fn.winnr("l"))
+	local has_left, has_right = left ~= current, right ~= current
+	if dir == "h" then
+		if has_left then
+			-- Shrinking the left neighbor hands its columns to the frame right
+			-- after it (ours): left divider moves left.
+			set_width(left, vim.api.nvim_win_get_width(left) - amount)
+		elseif has_right then
+			-- We're leftmost; shrinking hands columns to the right: right
+			-- divider moves left.
+			set_width(current, width - amount)
+		end
+	else
+		if has_right then
+			-- Growing takes columns from the frames after us first: right
+			-- divider moves right.
+			set_width(current, width + amount)
+		elseif has_left then
+			-- We're rightmost; shrinking hands columns to the left: left
+			-- divider moves right.
+			set_width(current, width - amount)
+		end
+	end
+end
+map("n", "<A-S-h>", function() move_divider("h", 5) end, opts)
+map("n", "<A-S-l>", function() move_divider("l", 5) end, opts)
 
 -- Toggle tmux pane zoom
 map("n", "<leader>m", function() vim.fn.system("tmux resize-pane -Z") end, opts)
