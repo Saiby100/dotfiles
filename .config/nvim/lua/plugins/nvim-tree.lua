@@ -45,8 +45,24 @@ return {
 			git = {
 				enable = true,
 				ignore = false,
+				-- The 400ms default is too tight for a cold `git status` on big
+				-- repos (Flutter SDK ~1.4s cold, a large app repo ~0.2s warm). Five
+				-- timeouts disable git integration for the rest of the session.
+				timeout = 3000,
+				-- update_root follows go-to-definition into SDK/package checkouts;
+				-- their git status is slow and irrelevant, so skip them entirely.
+				disable_for_dirs = function(path)
+					local home = vim.env.HOME
+					return vim.startswith(path, home .. "/fvm/")
+						or vim.startswith(path, home .. "/.pub-cache/")
+				end,
 			},
 			actions = {
+				-- Leave Neovim's cwd alone when the tree root moves. By default
+				-- nvim-tree runs :lcd on every root change, so update_root (below)
+				-- silently re-scoped Telescope per window — e.g. to the Flutter SDK
+				-- after jumping to a definition there.
+				change_dir = { enable = false },
 				open_file = {
 					quit_on_open = false,
 					-- Don't snap the tree back to its configured width when opening a

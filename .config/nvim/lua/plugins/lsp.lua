@@ -68,6 +68,64 @@ return {
 				},
 			})
 
+			-- Flutter is installed via fvm, so `dart` isn't on PATH. Prefer the
+			-- nearest project-pinned SDK (.fvm/flutter_sdk, searched upward so
+			-- nested packages find it); for files outside any fvm project
+			-- (pub-cache, the SDK itself after go-to-definition) use the newest
+			-- fvm-installed SDK; last resort is `dart` on PATH.
+			local function find_dart(root)
+				local sdk = vim.fs.find(".fvm/flutter_sdk", { path = root, upward = true, type = "link" })[1]
+					or vim.fs.find(".fvm/flutter_sdk", { path = root, upward = true, type = "directory" })[1]
+				if sdk and vim.fn.executable(sdk .. "/bin/dart") == 1 then
+					return sdk .. "/bin/dart"
+				end
+				local versions = vim.fn.glob(vim.fn.expand("~/fvm/versions/*/bin/dart"), false, true)
+				table.sort(versions, function(a, b) return vim.version.lt(
+					vim.version.parse(a:match("versions/([^/]+)/")) or "0",
+					vim.version.parse(b:match("versions/([^/]+)/")) or "0") end)
+				return versions[#versions] or "dart"
+			end
+
+			-- Library files (pub-cache, fvm SDKs) reached via go-to-definition
+			-- attach to the already-running project server: a server rooted at
+			-- the library itself can't resolve its imports and floods errors.
+			local library_dirs = {
+				vim.fn.expand("~/.pub-cache"),
+				vim.fn.expand("~/fvm/versions"),
+			}
+
+			-- Those library dirs have no resolved .dart_tool/package_config.json,
+			-- so the analyzer can't resolve their own imports and reports
+			-- hundreds of bogus errors. They're read-only: hide diagnostics.
+			vim.api.nvim_create_autocmd("BufReadPost", {
+				pattern = vim.tbl_map(function(dir) return dir .. "/*.dart" end, library_dirs),
+				callback = function(args)
+					vim.diagnostic.enable(false, { bufnr = args.buf })
+				end,
+			})
+
+			vim.lsp.config("dartls", {
+				root_dir =function(bufnr, on_dir)
+					local path = vim.fn.resolve(vim.api.nvim_buf_get_name(bufnr))
+					for _, dir in ipairs(library_dirs) do
+						if vim.startswith(path, dir .. "/") then
+							local client = vim.lsp.get_clients({ name = "dartls" })[1]
+							if client then return on_dir(client.root_dir) end
+						end
+					end
+					on_dir(vim.fs.root(bufnr, { "pubspec.yaml" }))
+				end,
+				cmd = function(dispatchers, config)
+					local root = config.root_dir or vim.fn.getcwd()
+					local dart = find_dart(root)
+					return vim.lsp.rpc.start(
+						{ dart, "language-server", "--protocol=lsp" },
+						dispatchers,
+						{ cwd = root }
+					)
+				end,
+			})
+
 			-- Diagnostics
 			vim.diagnostic.config({
 				virtual_text = true,

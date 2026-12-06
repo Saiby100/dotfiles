@@ -57,6 +57,7 @@ vim.filetype.add({
   extension = {
     ["yaml.njk"] = "yaml",
     ["html.njk"] = "htmldjango",
+    arb = "json", -- Flutter localization files
   },
   pattern = {
     [".*%.yaml%.njk"] = "yaml",
