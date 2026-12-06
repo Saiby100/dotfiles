@@ -4,8 +4,9 @@
 # window name, pane title and path at once.
 #
 # Enter jumps to the row under the cursor; space selects rows, M moves the
-# selection into the row the cursor is on, and dd kills the row (or, with rows
-# selected, the selection). Claude Code panes carry a ✻ in Claude's orange.
+# selection into the row the cursor is on, s swaps two rows of the same kind
+# (the selected row with the cursor's, or two selected rows), and dd kills the
+# row (or, with rows selected, the selection). Claude Code panes carry a ✻ in Claude's orange.
 #
 # `tree.sh agents` (prefix + a) is the same popup over a flat list of the panes
 # running Claude Code: no sessions or windows, every row naming where it lives.
@@ -311,6 +312,49 @@ move_marked() {
   [ -z "$errs" ] || { printf 'Moved %d.%s' "$moved" "$errs"; pause; }
 }
 
+# --- Swapping rows ---------------------------------------------------------
+# s swaps two rows of the same kind: the one selected row with the row under
+# the cursor, or, with two rows selected, those two wherever the cursor is.
+# Both swap-pane and swap-window cross windows and sessions, so any two panes
+# or any two windows in the tree can trade places.
+#
+# tmux has no swap-session: sessions are always listed by name, so a name is
+# the only position a session has. Swapping two sessions therefore swaps their
+# names, which moves each one's windows into the other's place in the tree.
+swap_marked() {
+  cur=$1
+  n=$(grep -c . "$MARK_FILE" 2>/dev/null)
+  case $n in
+    1) a=$(cat "$MARK_FILE") b=$cur ;;
+    2) a=$(sed -n 1p "$MARK_FILE") b=$(sed -n 2p "$MARK_FILE") ;;
+    *) printf 'Select one row to swap with the cursor row, or two rows to swap.'
+       pause; return ;;
+  esac
+  if [ "$a" = "$b" ]; then
+    printf 'Move the cursor to the row to swap with.'; pause; return
+  fi
+  if [ "${a%%:*}" != "${b%%:*}" ]; then
+    printf 'Only rows of the same kind swap: pane with pane, window with window,\nsession with session.'
+    pause; return
+  fi
+
+  # -d keeps focus where it is, as with M. -s names the source for the same
+  # reason move_marked does: tmux would otherwise reach for its marked pane.
+  case $a in
+    p:*) out=$(tmux swap-pane -d -s "${a#p:}" -t "${b#p:}" 2>&1) ;;
+    w:*) out=$(tmux swap-window -d -s "${a#w:}" -t "${b#w:}" 2>&1) ;;
+    s:*)
+      # "=" asks for an exact name, so "work" never matches "work2". A
+      # temporary third name, since two sessions cannot share one mid-swap.
+      sa=${a#s:} sb=${b#s:} tmp="tree-swap-$$"
+      out=$(tmux rename-session -t "=$sa" "$tmp" 2>&1 &&
+            tmux rename-session -t "=$sb" "$sa" 2>&1 &&
+            tmux rename-session -t "=$tmp" "$sb" 2>&1)
+      ;;
+  esac || { : > "$MARK_FILE"; printf 'Swap failed: %s' "$out"; pause; return; }
+  : > "$MARK_FILE"
+}
+
 # --- Mutations -------------------------------------------------------------
 # Run from fzf bindings, each followed by reload($SELF list), so the tree
 # redraws in place and the popup never closes for a create, rename, kill or
@@ -407,6 +451,7 @@ act() {
       : > "$MARK_FILE"
       ;;
     move)   move_marked "$tgt" ;;
+    swap)   swap_marked "$key" ;;
   esac
 }
 
@@ -452,11 +497,11 @@ save_pos() {
 # unwound by enter or esc. See Prompt mode.
 VIM_NAV='j,k,g,G,d,u,:'
 VIM_MODE='i,a,/,q'
-VIM_ACT='h,l,n,r,x,p,M,U,space'
+VIM_ACT='h,l,n,r,x,p,s,M,U,space'
 
 dead_keys=''
 dead_binds=''
-for k in b c e f m o s t v w y z \
+for k in b c e f m o t v w y z \
          A B C D E F H I J K L N O P Q R S T V W X Y Z \
          0 1 2 3 4 5 6 7 8 9; do
   dead_keys="$dead_keys,$k"
@@ -638,6 +683,15 @@ export SRC_PANE
 : > "$MARK_FILE"
 rm -f "$POS_FILE" "$PEND_FILE" "$DD_FILE"
 
+# The cursor opens on the pane you came from. Folds were just reset, so in the
+# tree its row is always there; in the agents view it is missing when the pane
+# is not Claude, and the cursor stays at the top. Listed once here so the row
+# number is known before fzf starts, and placed on `load` rather than `start`:
+# pos() needs the list loaded to have a row to land on. Unbound after the first
+# fire, or every reload would snap back here; those restore their own place.
+rows=$(list)
+start_pos=$(printf '%s\n' "$rows" | awk -F"$TAB" -v k="p:$SRC_PANE" '$1 == k { print NR; exit }')
+
 
 # ctrl-based keys work in both modes, so nothing has to be remembered twice.
 # Marking during a search is the reason that matters: a search is how you reach
@@ -651,12 +705,16 @@ rm -f "$POS_FILE" "$PEND_FILE" "$DD_FILE"
 # while thinblock's characters sit on the cells' outer edge. Read here, once,
 # since only this top-level run starts fzf. The preview keeps the grey it had
 # before, as it would otherwise inherit the purple.
-IFS="$TAB" read -r _purple _muted <<EOF
-$(tmux display-message -p "#{@purple}${TAB}#{@muted}")
+#
+# The rest of fzf's own chrome (header, counter, pointer, current-line bar,
+# match highlight) is themed from the same palette; left alone it falls back
+# to fzf's 256-colour defaults, which clash with the onedark rows.
+IFS="$TAB" read -r _purple _muted _fg _bgsel <<EOF
+$(tmux display-message -p "#{@purple}${TAB}#{@muted}${TAB}#{@fg}${TAB}#{@bg_purple}")
 EOF
 
 # The header lists only the keys you would not guess.
-header=':N row  n new  r rename  dd kill  space select  M move selected  U clear  / search'
+header=':N row  n new  r rename  dd kill  space select  s swap  M move selected  U clear  / search'
 
 # The border's label is what tells the two views apart at a glance.
 case $TREE_VIEW in
@@ -664,12 +722,16 @@ case $TREE_VIEW in
   *)      label=' Tree ' ;;
 esac
 
-out=$(list | fzf \
+out=$(printf '%s\n' "$rows" | fzf \
   --ansi \
   --border=thinblock \
   --border-label="$label" \
   --border-label-pos=3 \
-  --color="border:$_purple,preview-border:$_muted" \
+  --color="border:$_purple,preview-border:$_muted,label:$_fg" \
+  --color="fg:$_fg,fg+:$_fg,bg+:$_bgsel,gutter:-1,hl:$_purple,hl+:$_purple" \
+  --color="pointer:$_purple,marker:$_purple,prompt:$_fg,query:$_fg" \
+  --color="header:$_muted,info:$_muted,spinner:$_purple,separator:$_muted,scrollbar:$_muted" \
+  --gutter=" " \
   --padding=1,3 \
   --no-sort \
   --layout=reverse \
@@ -678,6 +740,7 @@ out=$(list | fzf \
   --prompt="$P_NORMAL" \
   --header="$header" \
   --header-first \
+  --bind="load:${start_pos:+pos($start_pos)+}unbind(load)" \
   --bind='ctrl-j:down,ctrl-k:up' \
   --bind="enter:transform('$SELF' commit {1} {q} {n})" \
   --bind="esc:transform('$SELF' cancel)" \
@@ -695,6 +758,7 @@ out=$(list | fzf \
   --bind="h:execute-silent('$SELF' act collapse {1} {n})+reload-sync('$SELF' list {q})+transform('$SELF' after-act)" \
   --bind="l:execute-silent('$SELF' act expand {1} {n})+reload-sync('$SELF' list {q})+transform('$SELF' after-act)" \
   --bind="space:execute-silent('$SELF' act mark {1} {n})+reload-sync('$SELF' list {q})+transform('$SELF' after-act)" \
+  --bind="s:execute('$SELF' act swap {1} {n})+reload-sync('$SELF' list {q})+transform('$SELF' after-act)" \
   --bind="U:execute-silent('$SELF' act unmark {1} {n})+reload-sync('$SELF' list {q})+transform('$SELF' after-act)" \
   --bind="M:execute('$SELF' act move {1} {n})+reload-sync('$SELF' list {q})+transform('$SELF' after-act)" \
   --bind='?:toggle-preview' \
