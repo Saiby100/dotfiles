@@ -39,12 +39,12 @@ function git_remote_status() {
       local local_rev=$(git rev-parse @ 2>/dev/null)
       local remote_rev=$(git rev-parse @{u} 2>/dev/null)
       if [[ $local_rev == $remote_rev ]]; then
-        echo "%F{#98c379}$branch⎇ %f"  # In sync with upstream
+        echo "%F{#98c379}$branch  %f"  # In sync with upstream
       else
-        echo "%F{#e06c75}$branch⎇ %f"  # Ahead / behind / diverged
+        echo "%F{#e06c75}$branch  %f"  # Ahead / behind / diverged
       fi
     elif [[ -n $branch ]]; then
-      echo "%F{#e5c07b}$branch⎇ %f"  # Local only — no upstream yet
+      echo "%F{#e5c07b}$branch  %f"  # Local only — no upstream yet
     fi
   fi
 }
